@@ -31,7 +31,7 @@ public struct Row {
     public var x: Float = 0      // world position of the centre line
     public var y: Float = 0
     public var twist: Float = 0  // visual roll only: the ball sticks to the road
-    public var tilt: Float = 0   // banking that pulls the ball sideways
+    public var tilt: Float = 0   // banking, visual only: curves never move the ball
     public var a = Lane(-5, 5)
     public var b = Lane.none
     public var walls = false

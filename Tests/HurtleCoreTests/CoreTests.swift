@@ -32,6 +32,18 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(g.dead)
     }
 
+    /// Curves and banks must not move the ball: only steering, wind and currents do.
+    func testCurvesDoNotPushTheBall() {
+        for world in World.allCases where world != .abyss && world != .tempest {
+            for seed in 1...6 {
+                var g = Game(seed: UInt64(seed), startZone: world.rawValue)
+                var events: [Event] = []
+                while g.s < 700 && g.step(steer: 0, events: &events) {}
+                XCTAssertEqual(g.u, 0, "\(world.name) seed \(seed)")
+            }
+        }
+    }
+
     func testObstacleHitAndClear() {
         let o = Obstacle(kind: .block, s: 10, u: 0, halfW: 1, halfL: 1)
         XCTAssertTrue(o.hits(s: 10, u: 0, h: 0, radius: 0.6, t: 0))

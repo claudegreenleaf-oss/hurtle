@@ -59,19 +59,11 @@ public struct Game {
         let target = cruise + boost
         speed += (target - speed) * min(1, dt * 2)
 
-        let here = track.centre(at: s)
         let grounded = h <= 0.001 && !falling
         let grip = grounded ? world.grip : 0.8
         var push = steer * (grounded ? 62 : 38)
         if world == .glacier && grounded { push *= 0.5 }
         push += world.drift(at: s)
-        if grounded {
-            push -= sin(here.tilt) * 55
-            // Curves throw the ball outwards a little.
-            let ahead = track.centre(at: s + 4).x
-            let bend = track.centre(at: s + 8).x - 2 * ahead + here.x
-            push -= bend * speed * speed * 0.004
-        }
         vu += push * dt
         vu *= exp(-grip * dt)
         u += vu * dt
