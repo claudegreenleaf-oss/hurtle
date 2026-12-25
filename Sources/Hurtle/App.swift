@@ -82,7 +82,10 @@ final class App: NSObject, NSApplicationDelegate, MTKViewDelegate, NSWindowDeleg
         applySound()
         audio.setWorld(game.world)
 
-        NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] in self?.key($0) ?? $0 }
+        NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
+            guard let self else { return event }
+            return self.intercept(event)
+        }
         if autoplay { play() }
         if let selfTest { Task { @MainActor in await self.runSelfTest(into: selfTest) } }
         if quitAfter > 0 {
@@ -157,6 +160,9 @@ final class App: NSObject, NSApplicationDelegate, MTKViewDelegate, NSWindowDeleg
         model.hint = game.world.hint
         bannerLeft = 3
     }
+
+    /// What the app passes on to macOS. Anything it passes on that nothing else wants is answered with the alert beep.
+    private func intercept(_ event: NSEvent) -> NSEvent? { key(event) }
 
     private func key(_ event: NSEvent) -> NSEvent? {
         if event.modifierFlags.contains(.command) { return event }
@@ -315,6 +321,13 @@ final class App: NSObject, NSApplicationDelegate, MTKViewDelegate, NSWindowDeleg
         await wait(0.5)
         await tap(Key.space)
         check("keys still work after visiting settings", model.screen == .playing)
+        let passed = [Key.left, Key.right, Key.a, Key.d, Key.space, Key.esc].filter { code in
+            guard let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                           windowNumber: window.windowNumber, context: nil, characters: "",
+                                           charactersIgnoringModifiers: "", isARepeat: true, keyCode: code) else { return true }
+            return intercept(e) != nil
+        }
+        check("game keys are not passed on to macOS, which would beep (\(passed.count) were)", passed.isEmpty)
         print("\(failures) failures")
         exit(failures == 0 ? 0 : 1)
     }
