@@ -1,0 +1,210 @@
+import Foundation
+
+/// Endless, seeded track built from short chunks. Each world draws from its own mix.
+public final class Track {
+    public static let step: Float = 2
+    public static let zoneLength: Float = 750
+
+    public private(set) var rows: [Row] = []
+    public private(set) var obstacles: [Obstacle] = []  // sorted by s
+    public private(set) var gems: [Gem] = []
+    public let startZone: Int
+
+    private var rng: Rng
+    private var x: Float = 0, y: Float = 0, twist: Float = 0
+    private var half: Float = 5
+    private var lastChunk = -1
+    private var zoneRows = 0
+    private var zone: Int
+
+    public var world: World { World(rawValue: zone % World.allCases.count)! }
+    public var length: Float { Float(rows.count) * Track.step }
+
+    public init(seed: UInt64, startZone: Int = 0) {
+        rng = Rng(seed)
+        zone = startZone
+        self.startZone = startZone
+        openTunnel()
+        extend(to: 400)
+    }
+
+    public func row(at s: Float) -> Row { rows[max(0, min(rows.count - 1, Int(s / Track.step)))] }
+    public func rowIndex(_ s: Float) -> Int { max(0, min(rows.count - 1, Int(s / Track.step))) }
+
+    /// Centre line position, interpolated between rows.
+    public func centre(at s: Float) -> (x: Float, y: Float, twist: Float, tilt: Float) {
+        let i = rowIndex(s), j = min(rows.count - 1, i + 1)
+        let f = max(0, min(1, s / Track.step - Float(i)))
+        let p = rows[i], q = rows[j]
+        return (p.x + (q.x - p.x) * f, p.y + (q.y - p.y) * f,
+                p.twist + (q.twist - p.twist) * f, p.tilt + (q.tilt - p.tilt) * f)
+    }
+
+    public func extend(to s: Float) {
+        while length < s { chunk() }
+    }
+
+    /// 0 at the start, 1 once the run is deep.
+    private var difficulty: Float { min(1, Float(zone) / 12) }
+
+    private func push(_ configure: (inout Row) -> Void) {
+        var r = Row()
+        r.x = x; r.y = y; r.twist = twist; r.zone = zone
+        r.a = Lane(-half, half)
+        configure(&r)
+        rows.append(r)
+        y -= 0.34  // the whole course runs downhill
+        zoneRows += 1
+    }
+
+    /// `n` rows, easing the centre line sideways by `dx` and the half width to `width`.
+    private func run(_ n: Int, dx: Float = 0, width: Float? = nil, dtwist: Float = 0,
+                     configure: (inout Row, Int, Float) -> Void = { _, _, _ in }) {
+        let x0 = x, w0 = half, t0 = twist, w1 = width ?? half
+        for i in 0..<n {
+            let f = Float(i + 1) / Float(n)
+            let e = f * f * (3 - 2 * f)
+            x = x0 + dx * e
+            half = w0 + (w1 - w0) * min(1, e * 2)
+            twist = t0 + dtwist * e
+            push { configure(&$0, i, f) }
+        }
+    }
+
+    private var s: Float { length }
+
+    private func openTunnel() {
+        half = 4
+        run(45) { r, _, _ in r.walls = true; r.roof = true }
+        run(6) { r, _, _ in r.boost = true }
+        half = 5
+    }
+
+    private func block(_ at: Float, _ u: Float, _ halfW: Float, _ halfL: Float = 0.8,
+                       kind: Obstacle.Kind = .block, amp: Float = 0, speed: Float = 0, phase: Float = 0) {
+        obstacles.append(Obstacle(kind: kind, s: at, u: u, halfW: halfW, halfL: halfL,
+                                  amp: amp, speed: speed, phase: phase, zone: zone))
+    }
+
+    private func gemLine(_ from: Float, _ u: Float, _ n: Int = 4) {
+        for i in 0..<n { gems.append(Gem(s: from + Float(i) * 3, u: u)) }
+    }
+
+    private enum Piece: Int {
+        case straight, curve, narrow, tunnel, slalom, sliders, pistons, spinners, fork, jump, corkscrew, bank, zigzag, boost
+    }
+
+    private func mix(_ w: World) -> [Piece] {
+        switch w {
+        case .neon: return [.curve, .slalom, .slalom, .narrow, .tunnel, .boost, .jump]
+        case .glacier: return [.curve, .curve, .slalom, .narrow, .tunnel, .jump, .bank]
+        case .foundry: return [.pistons, .pistons, .slalom, .narrow, .curve, .jump, .fork]
+        case .orbit: return [.jump, .jump, .jump, .corkscrew, .slalom, .curve]
+        case .abyss: return [.curve, .tunnel, .slalom, .sliders, .zigzag, .straight]
+        case .tempest: return [.curve, .slalom, .narrow, .jump, .zigzag, .sliders]
+        case .dunes: return [.bank, .bank, .bank, .slalom, .narrow, .jump]
+        case .clockwork: return [.spinners, .spinners, .sliders, .pistons, .curve]
+        case .prism: return [.fork, .fork, .corkscrew, .zigzag, .boost, .sliders]
+        case .void: return [.spinners, .sliders, .pistons, .fork, .jump, .corkscrew, .zigzag, .narrow]
+        }
+    }
+
+    private func chunk() {
+        if zoneRows >= Int(Track.zoneLength / Track.step) {
+            // Gateway into the next world: a wide, safe tunnel.
+            zone += 1
+            zoneRows = 0
+            run(8, width: 5)
+            run(30) { r, _, _ in r.walls = true; r.roof = true }
+            run(6) { r, _, _ in r.boost = true }
+            run(6)
+            return
+        }
+        let d = difficulty
+        let width = 5 - 1.3 * d
+        let choices = mix(world)
+        var piece = choices[rng.int(choices.count)]
+        if piece.rawValue == lastChunk { piece = choices[rng.int(choices.count)] }
+        lastChunk = piece.rawValue
+        // Breathing room between pieces, shrinking as the run goes on.
+        run(Int(8 - 4 * d), width: width)
+
+        switch piece {
+        case .straight:
+            gemLine(s, rng.range(-half + 1.5, half - 1.5), 6)
+            run(16)
+        case .curve:
+            let dx = rng.sign() * rng.range(10, 24)
+            run(14, dx: dx)
+            if rng.unit() < 0.6 { run(14, dx: -dx * rng.range(0.6, 1.2)) }
+        case .narrow:
+            let narrow = 2.3 - 0.6 * d
+            run(6, width: narrow)
+            gemLine(s, 0, 5)
+            run(14, dx: rng.sign() * 6)
+            run(6, width: width)
+        case .tunnel:
+            run(30, dx: rng.sign() * rng.range(14, 26), width: 4) { r, _, _ in r.walls = true; r.roof = true }
+        case .slalom:
+            var side = rng.sign()
+            for _ in 0..<(3 + Int(2 * d)) {
+                block(s, side * half * rng.range(0.3, 0.75), half * 0.3)
+                gems.append(Gem(s: s, u: -side * half * 0.5))
+                side = -side
+                run(Int(10 - 2 * d))
+            }
+        case .sliders:
+            for _ in 0..<3 {
+                block(s, 0, 1.1, kind: .slider, amp: half - 1.2,
+                      speed: rng.range(1.1, 1.7 + d), phase: rng.range(0, 6.28))
+                run(11)
+            }
+        case .pistons:
+            for i in 0..<4 {
+                let side: Float = i % 2 == 0 ? 1 : -1
+                block(s, side * half * 0.5, half * 0.45, 1.2, kind: .piston,
+                      speed: rng.range(2.0, 2.8 + d), phase: rng.range(0, 6.28))
+                run(10)
+            }
+        case .spinners:
+            for _ in 0..<2 {
+                block(s + 6, rng.sign() * half * 0.25, half * 0.55, 0.3, kind: .spinner,
+                      speed: rng.sign() * rng.range(1.2, 2.0 + d), phase: rng.range(0, 6.28))
+                run(16)
+            }
+        case .fork:
+            let inner = 1.1 + 0.5 * d
+            run(5, width: 6)
+            let side = rng.sign()
+            gemLine(s + 6, side * 3.6, 7)
+            run(18) { r, _, _ in r.a = Lane(-6, -inner); r.b = Lane(inner, 6) }
+            if rng.unit() < 0.5 {
+                block(s - 18, -side * (inner + 1.2), 0.7)
+            }
+            run(5, width: width)
+        case .jump:
+            let gap = rng.range(10, 14) + 8 * d + (world == .orbit ? 8 : 0)
+            run(10, width: 4)
+            run(2) { r, i, _ in if i == 1 { r.launch = gap } }
+            gemLine(s + 2, 0, 3)
+            run(Int(gap / Track.step)) { r, _, _ in r.a = .none; r.safe = true }
+            run(14, width: 4.6)
+        case .corkscrew:
+            run(36, dx: rng.sign() * 8, width: 3.6, dtwist: rng.sign() * 2 * .pi)
+        case .bank:
+            let dir = rng.sign()
+            run(20, dx: dir * rng.range(12, 22)) { r, _, f in r.tilt = dir * 0.3 * sin(f * .pi) }
+        case .zigzag:
+            var dir = rng.sign()
+            for _ in 0..<4 {
+                run(8, dx: dir * (7 + 3 * d), width: 3.4 - 0.6 * d)
+                dir = -dir
+            }
+            run(4, width: width)
+        case .boost:
+            run(6) { r, _, _ in r.boost = true }
+            gemLine(s, 0, 8)
+            run(22, dx: rng.sign() * 8)
+        }
+    }
+}

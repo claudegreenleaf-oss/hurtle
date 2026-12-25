@@ -1,0 +1,26 @@
+name: build
+on: [push, workflow_dispatch]
+jobs:
+  mac:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test -c release -Xswiftc -enable-testing
+      - run: sh bundle.sh
+      - name: Screenshots
+        run: build/Hurtle.app/Contents/MacOS/Hurtle --snapshot shots
+      - name: Smoke test and resource use
+        run: |
+          build/Hurtle.app/Contents/MacOS/Hurtle --autoplay --quit-after 40 &
+          pid=$!
+          for i in 1 2 3 4 5 6; do sleep 5; ps -o %cpu=,rss= -p $pid; done | tee usage.txt
+          wait $pid
+          du -sh build/Hurtle.app
+      - run: ditto -c -k --keepParent build/Hurtle.app Hurtle.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hurtle
+          path: |
+            Hurtle.zip
+            shots
+            usage.txt
