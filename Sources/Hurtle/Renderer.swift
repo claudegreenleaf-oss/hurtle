@@ -125,6 +125,7 @@ final class Renderer {
     private let depthWrite, depthRead, depthNone: MTLDepthStencilState
     private var buffers: [MTLBuffer] = []
     private var frame = 0
+    private var msaa: (colour: MTLTexture, depth: MTLTexture)?
     private let inFlight = DispatchSemaphore(value: 3)
 
     private var particles: [Particle] = []
@@ -176,6 +177,34 @@ final class Renderer {
             buffers.append(device.makeBuffer(length: Mesh.capacity * Mesh.stride * 4, options: .storageModeShared)!)
         }
         particles.reserveCapacity(900)
+    }
+
+    /// A pass that draws into `target`. On Apple GPUs the anti-aliasing and depth
+    /// buffers live only on the chip, so they take no memory.
+    func pass(into target: MTLTexture) -> MTLRenderPassDescriptor? {
+        if msaa?.colour.width != target.width || msaa?.colour.height != target.height {
+            func texture(_ format: MTLPixelFormat) -> MTLTexture? {
+                let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: target.width,
+                                                                 height: target.height, mipmapped: false)
+                d.textureType = .type2DMultisample
+                d.sampleCount = Renderer.samples
+                d.usage = .renderTarget
+                d.storageMode = device.supportsFamily(.apple1) ? .memoryless : .private
+                return device.makeTexture(descriptor: d)
+            }
+            guard let colour = texture(target.pixelFormat), let depth = texture(.depth32Float) else { return nil }
+            msaa = (colour, depth)
+        }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = msaa?.colour
+        pass.colorAttachments[0].resolveTexture = target
+        pass.colorAttachments[0].loadAction = .dontCare
+        pass.colorAttachments[0].storeAction = .multisampleResolve
+        pass.depthAttachment.texture = msaa?.depth
+        pass.depthAttachment.loadAction = .clear
+        pass.depthAttachment.storeAction = .dontCare
+        pass.depthAttachment.clearDepth = 1
+        return pass
     }
 
     func reset() {

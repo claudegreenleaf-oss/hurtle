@@ -25,4 +25,4 @@ Prism (forks and corkscrews), The Void (the road assembles ahead of you). Then t
 `sh bundle.sh` makes `build/Hurtle.app`. Every push also builds it on GitHub Actions, with screenshots.
 
 `HurtleCore` (track generation, physics, autopilot) has no Apple dependencies, so `swift test` runs on Linux too.
-Debug flags: `--world 0..9`, `--autoplay`, `--quit-after SECONDS`, `--snapshot DIR`.
+Debug flags: `--world 0..9`, `--autoplay`, `--quit-after SECONDS`, `--background` (silent, no focus), `--snapshot DIR`.

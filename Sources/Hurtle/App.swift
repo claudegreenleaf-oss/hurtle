@@ -29,6 +29,7 @@ final class App: NSObject, NSApplicationDelegate, MTKViewDelegate, NSWindowDeleg
     private let startWorld: Int
     private let quitAfter: Double
     private let selfTest: String?
+    private let background: Bool  // for testing: silent, never takes focus, never pauses itself
     private var stale = true  // a still screen needs drawing once
 
     init(renderer: Renderer, arguments: [String]) {
@@ -42,6 +43,7 @@ final class App: NSObject, NSApplicationDelegate, MTKViewDelegate, NSWindowDeleg
         startWorld = max(0, Int(value("--world") ?? "") ?? 0)
         quitAfter = Double(value("--quit-after") ?? "") ?? 0
         selfTest = value("--selftest")
+        background = arguments.contains("--background")
         game = Game(seed: 1, startZone: startWorld)
         super.init()
     }
@@ -58,8 +60,6 @@ final class App: NSObject, NSApplicationDelegate, MTKViewDelegate, NSWindowDeleg
 
         view = MTKView(frame: frame, device: renderer.device)
         view.colorPixelFormat = .bgra8Unorm
-        view.depthStencilPixelFormat = .depth32Float
-        view.sampleCount = Renderer.samples
         view.autoResizeDrawable = false
         view.delegate = self
         let overlay = NSHostingView(rootView: Overlay(model: model))
@@ -68,8 +68,12 @@ final class App: NSObject, NSApplicationDelegate, MTKViewDelegate, NSWindowDeleg
         view.addSubview(overlay)
         window.contentView = view
         resize()
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        if background {
+            window.orderBack(nil)
+        } else {
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        }
 
         model.onPlay = { [weak self] in self?.play() }
         model.onMenu = { [weak self] in self?.showMenu() }
@@ -89,6 +93,7 @@ final class App: NSObject, NSApplicationDelegate, MTKViewDelegate, NSWindowDeleg
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     private func applySound() {
+        if background { audio.enabled = false; return }
         audio.volume = Float(min(100, max(0, model.volume))) / 100
         if audio.enabled != model.sound { audio.enabled = model.sound } else if model.sound && !hidden { audio.resume() }
     }
@@ -104,7 +109,7 @@ final class App: NSObject, NSApplicationDelegate, MTKViewDelegate, NSWindowDeleg
 
     // Stop drawing and sound whenever nobody is looking.
     func applicationDidResignActive(_ notification: Notification) {
-        if autoplay || selfTest != nil { return }
+        if autoplay || selfTest != nil || background { return }
         held.removeAll()
         if model.screen == .playing { model.screen = .paused }
         sleep(true)
@@ -234,7 +239,7 @@ final class App: NSObject, NSApplicationDelegate, MTKViewDelegate, NSWindowDeleg
 
         // Paused and finished screens hold their last frame instead of redrawing it.
         guard playing || demo || dying || stale else { return }
-        if let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable {
+        if let drawable = view.currentDrawable, let pass = renderer.pass(into: drawable.texture) {
             stale = false
             _ = renderer.render(game, pass: pass, size: view.drawableSize, present: drawable)
         }

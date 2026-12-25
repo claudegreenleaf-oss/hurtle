@@ -15,25 +15,10 @@ enum Snapshot {
     }
 
     private static func scene(_ renderer: Renderer, _ game: Game, width: Int, height: Int) -> CGImage? {
-        func texture(_ format: MTLPixelFormat, samples: Int) -> MTLTexture? {
-            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
-            d.textureType = samples > 1 ? .type2DMultisample : .type2D
-            d.sampleCount = samples
-            d.usage = [.renderTarget]
-            d.storageMode = samples > 1 || format == .depth32Float ? .private : .shared
-            return renderer.device.makeTexture(descriptor: d)
-        }
-        guard let colour = texture(.bgra8Unorm, samples: Renderer.samples),
-              let resolve = texture(.bgra8Unorm, samples: 1),
-              let depth = texture(.depth32Float, samples: Renderer.samples) else { return nil }
-        let pass = MTLRenderPassDescriptor()
-        pass.colorAttachments[0].texture = colour
-        pass.colorAttachments[0].resolveTexture = resolve
-        pass.colorAttachments[0].loadAction = .clear
-        pass.colorAttachments[0].storeAction = .multisampleResolve
-        pass.depthAttachment.texture = depth
-        pass.depthAttachment.loadAction = .clear
-        pass.depthAttachment.clearDepth = 1
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
+        d.usage = .renderTarget
+        d.storageMode = .shared
+        guard let resolve = renderer.device.makeTexture(descriptor: d), let pass = renderer.pass(into: resolve) else { return nil }
         guard let commands = renderer.render(game, pass: pass, size: CGSize(width: width, height: height), present: nil) else { return nil }
         commands.waitUntilCompleted()
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
