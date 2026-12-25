@@ -294,6 +294,7 @@ final class Renderer {
             case .tempest:
                 mesh.box(base + [0, -2, 0], [0.18, 0, 0], [0, 7 + b * 6, 0], [0, 0, 0.18], tint)
                 mesh.box(base + [0, 3 + b * 6, 0], [1.6, 0, 0], [0, 0.12, 0], [0, 0, 0.12], tint)
+                mesh.box(base + [0, 1.6 + b * 6, 0], [2.2, 0, 0], [0, 0.12, 0], [0, 0, 0.12], tint)
             case .dunes:
                 mesh.pyramid(base + [side * 6, -10, 0], 4 + c * 7, 4 + b * 9, 0.1, tint, spin: 0.78)
             case .clockwork:
@@ -329,16 +330,20 @@ final class Renderer {
             let pal = world.palette
             let s0 = Float(i) * Track.step, s1 = s0 + Track.step
             // In the void the road rises into place; in the dunes it crumbles away behind.
-            var sink: Float = 0
-            if world == .void { sink = max(0, Float(i) - here - 22) * 0.9 }
-            if world == .dunes { sink = max(0, here - Float(i) - 1) * 1.4 }
+            // Computed per end of the slab, so neighbouring slabs stay joined.
+            func drop(_ at: Float) -> Float {
+                if world == .void { return max(0, at - here - 22) * 0.9 }
+                if world == .dunes { let back = max(0, here - at - 2); return back * back * 0.35 }
+                return 0
+            }
+            let sink = drop(Float(i)), sink1 = drop(Float(i + 1))
             let color = V4(pal.road, 1)
 
             func deck(_ lane: Lane, _ ahead: Lane) {
                 if lane.isEmpty { return }
                 let n = ahead.isEmpty ? lane : ahead
                 let a = place(track, s0, lane.lo, -sink), b = place(track, s0, lane.hi, -sink)
-                let c = place(track, s1, n.hi, -sink), d = place(track, s1, n.lo, -sink)
+                let c = place(track, s1, n.hi, -sink1), d = place(track, s1, n.lo, -sink1)
                 let w0 = lane.hi - lane.lo, w1 = n.hi - n.lo
                 let mode: Mode = row.boost ? .boost : .floor
                 func v(_ p: V3, _ l: Float, _ r: Float, _ u: Float, _ s: Float) {

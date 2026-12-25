@@ -9,6 +9,9 @@ jobs:
       - run: sh bundle.sh
       - name: Screenshots
         run: build/Hurtle.app/Contents/MacOS/Hurtle --snapshot shots
+      - name: Keyboard self-test
+        timeout-minutes: 3
+        run: build/Hurtle.app/Contents/MacOS/Hurtle --selftest shots
       - name: Smoke test and resource use
         run: |
           build/Hurtle.app/Contents/MacOS/Hurtle --autoplay --quit-after 40 &

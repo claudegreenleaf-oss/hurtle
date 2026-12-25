@@ -28,10 +28,12 @@ final class App: NSObject, NSApplicationDelegate, MTKViewDelegate, NSWindowDeleg
     private let autoplay: Bool
     private let startWorld: Int
     private let quitAfter: Double
+    private let selfTest: String?
+    private var stale = true  // a still screen needs drawing once
 
     init(renderer: Renderer, arguments: [String]) {
         self.renderer = renderer
-        model = Model(persist: !arguments.contains("--autoplay"))
+        model = Model(persist: !arguments.contains("--autoplay") && !arguments.contains("--selftest"))
         func value(_ flag: String) -> String? {
             guard let i = arguments.firstIndex(of: flag), i + 1 < arguments.count else { return nil }
             return arguments[i + 1]
@@ -39,6 +41,7 @@ final class App: NSObject, NSApplicationDelegate, MTKViewDelegate, NSWindowDeleg
         autoplay = arguments.contains("--autoplay")
         startWorld = max(0, Int(value("--world") ?? "") ?? 0)
         quitAfter = Double(value("--quit-after") ?? "") ?? 0
+        selfTest = value("--selftest")
         game = Game(seed: 1, startZone: startWorld)
         super.init()
     }
@@ -77,6 +80,7 @@ final class App: NSObject, NSApplicationDelegate, MTKViewDelegate, NSWindowDeleg
 
         NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] in self?.key($0) ?? $0 }
         if autoplay { play() }
+        if let selfTest { Task { @MainActor in await self.runSelfTest(into: selfTest) } }
         if quitAfter > 0 {
             DispatchQueue.main.asyncAfter(deadline: .now() + quitAfter) { NSApp.terminate(nil) }
         }
@@ -93,13 +97,14 @@ final class App: NSObject, NSApplicationDelegate, MTKViewDelegate, NSWindowDeleg
     private func resize() {
         let scale = min(1.5, window.backingScaleFactor)
         view.drawableSize = CGSize(width: view.bounds.width * scale, height: view.bounds.height * scale)
+        stale = true
     }
     func windowDidResize(_ notification: Notification) { resize() }
     func windowDidChangeBackingProperties(_ notification: Notification) { resize() }
 
     // Stop drawing and sound whenever nobody is looking.
     func applicationDidResignActive(_ notification: Notification) {
-        if autoplay { return }
+        if autoplay || selfTest != nil { return }
         held.removeAll()
         if model.screen == .playing { model.screen = .paused }
         sleep(true)
@@ -227,9 +232,86 @@ final class App: NSObject, NSApplicationDelegate, MTKViewDelegate, NSWindowDeleg
             overIn -= dt
         }
 
+        // Paused and finished screens hold their last frame instead of redrawing it.
+        guard playing || demo || dying || stale else { return }
         if let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable {
+            stale = false
             _ = renderer.render(game, pass: pass, size: view.drawableSize, present: drawable)
         }
+    }
+
+    /// Presses real keys in the running app and checks what happens.
+    @MainActor
+    private func runSelfTest(into dir: String) async {
+        var failures = 0
+        func wait(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)) }
+        func send(_ code: UInt16, down: Bool) {
+            if let e = NSEvent.keyEvent(with: down ? .keyDown : .keyUp, location: .zero, modifierFlags: [], timestamp: 0,
+                                        windowNumber: window.windowNumber, context: nil, characters: "",
+                                        charactersIgnoringModifiers: "", isARepeat: false, keyCode: code) {
+                NSApp.postEvent(e, atStart: false)
+            }
+        }
+        func tap(_ code: UInt16) async { send(code, down: true); send(code, down: false); await wait(0.3) }
+        func check(_ label: String, _ ok: Bool) {
+            print("\(ok ? "ok  " : "FAIL") \(label)")
+            if !ok { failures += 1 }
+        }
+        func capture(_ name: String) {
+            guard let content = window.contentView?.subviews.last,
+                  let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { return }
+            content.cacheDisplay(in: content.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
+        }
+
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        await wait(2)
+        check("starts on the menu", model.screen == .menu)
+        await tap(Key.space)
+        check("space starts a run", model.screen == .playing)
+        for (label, code, sign) in [("right arrow", Key.right, Float(1)), ("left arrow", Key.left, -1),
+                                    ("D", Key.d, 1), ("A", Key.a, -1)] {
+            let before = game.u
+            send(code, down: true)
+            await wait(0.25)
+            send(code, down: false)
+            check("\(label) steers", (game.u - before) * sign > 0.3)
+            await wait(0.1)
+        }
+        check("ball rolls forward", game.s > 20)
+        await tap(Key.esc)
+        check("esc pauses", model.screen == .paused)
+        let frozen = game.s
+        await wait(0.5)
+        check("nothing moves while paused", game.s == frozen)
+        await tap(Key.space)
+        check("space resumes", model.screen == .playing)
+        // Hold right until the ball leaves the road or hits a wall for good.
+        await tap(Key.r)
+        for _ in 0..<60 where model.screen == .playing {
+            send(Key.right, down: true)
+            await wait(0.5)
+        }
+        send(Key.right, down: false)
+        check("a bad run ends in game over", model.screen == .over)
+        await wait(1.5)
+        await tap(Key.space)
+        check("space plays again", model.screen == .playing && game.s < 40)
+        showMenu()
+        model.open(.settings)
+        await wait(1)
+        capture("ui-settings")
+        model.screen = .menu
+        model.record(score: 4321, world: World.foundry.name)
+        model.open(.leaderboard)
+        await wait(1)
+        capture("ui-leaderboard")
+        model.screen = .menu
+        await wait(0.5)
+        await tap(Key.space)
+        check("keys still work after visiting settings", model.screen == .playing)
+        print("\(failures) failures")
+        exit(failures == 0 ? 0 : 1)
     }
 
     private func handle(_ events: [Event], sound: Bool) {
