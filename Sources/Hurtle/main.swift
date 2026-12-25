@@ -7,7 +7,7 @@ if let i = arguments.firstIndex(of: "--icon"), i + 1 < arguments.count {
     exit(0)
 }
 
-guard let renderer = Renderer(pixelFormat: .bgra8Unorm) else {
+guard let renderer = Renderer() else {
     FileHandle.standardError.write(Data("Hurtle needs a Metal GPU.\n".utf8))
     exit(1)
 }
